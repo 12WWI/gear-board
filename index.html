@@ -288,6 +288,9 @@ body.pushed .cbar .pill{box-shadow:none}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(150px + env(safe-area-inset-bottom,0px));z-index:60;background:var(--ink);color:var(--bg);padding:9px 18px;border-radius:999px;font-size:14px;max-width:calc(100% - 40px);text-align:center}
 .steps-ol{margin:0;padding-left:20px;font-size:14px;line-height:1.7}
 .field textarea[readonly]{background:var(--surface2);color:var(--muted);font-size:12.5px}
+.gear-categories{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.gear-categories .btn{justify-content:space-between;text-align:left}
+.gear-categories small{color:var(--muted);white-space:nowrap}
 </style>
 </head>
 <body>
@@ -302,7 +305,7 @@ body.pushed .cbar .pill{box-shadow:none}
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script>
-const CATS=["喇叭","擴大機","混音台","無線","耳返","麥克風","樂器","架類","燈光","線材","雜項","其他"];
+const CATS=["喇叭","麥克風","有線麥克風","IO","Network","擴大機","混音台","無線","耳返","樂器","架類","燈光","線材","雜項","其他"];
 /* 活動性質不寫在程式裡，來自自己匯入的資料和用過的性質 */
 const evTypes=()=>{const o=[...(S.templates.get("__types")?.list||[])];for(const k of S.templates.keys())if(k!=="__types"&&!o.includes(k))o.push(k);for(const e of S.events.values())if(e.type&&!o.includes(e.type))o.push(e.type);return o};
 const UNITS=["支","顆","台","箱","片","套","組","個","條","捲","只","隻","把","座","件","對","櫃","包"];
@@ -332,8 +335,41 @@ const IC={
 };
 
 let evTab="pick";try{evTab=localStorage.getItem("evTab")||"pick"}catch(_){}
-let gTab="hw";try{gTab=localStorage.getItem("gTab")||"hw"}catch(_){}
-const inGTab=g=>((g.category||"其他")==="線材")===(gTab==="cable");
+let gearCategory="";
+const companySlots=["a","b","unassigned"];
+function companyLabels(){
+  let names=[];
+  try{names=JSON.parse(localStorage.getItem("gearboard.companyNames"))||[]}catch(_){}
+  return [names[0]||"公司 A",names[1]||"公司 B","未分配"];
+}
+function gearCounts(g){
+  return g?.companyQty||{unassigned:hasQty(g)?g.qty:null};
+}
+function companyDetail(g){
+  const counts=gearCounts(g),labels=companyLabels();
+  return companySlots.map((key,i)=>Number.isSafeInteger(counts[key])&&counts[key]>0?labels[i]+" "+counts[key]+(g.unit||""):"").filter(Boolean).join(" · ")||
+    (hasQty(g)?"庫存 0":"尚未設定歸屬或數量");
+}
+function inventoryCategory(g){
+  const stored=g.category||"其他";
+  const guessed=guessCat(g.name);
+  if(stored==="混音台"&&guessed==="IO")return guessed;
+  if(stored==="麥克風"&&guessed==="有線麥克風")return guessed;
+  if(["其他","雜項","線材"].includes(stored)&&guessed==="Network")return guessed;
+  return CATS.includes(stored)?stored:"其他";
+}
+function openCompanyNames(){
+  const [a,b]=companyLabels();
+  mountSheet("公司名稱",`
+    <div class="field"><label for="companyA">公司 A</label><input id="companyA" maxlength="30" value="${esc(a)}"></div>
+    <div class="field"><label for="companyB">公司 B</label><input id="companyB" maxlength="30" value="${esc(b)}"></div>
+    <p class="err" id="sErr" hidden></p>`,{onSave:()=>{
+      const names=[$("companyA").value.trim(),$("companyB").value.trim()];
+      if(names.some(n=>!n)||names[0]===names[1])return setErr("請填兩個不同的公司名稱。");
+      try{localStorage.setItem("gearboard.companyNames",JSON.stringify(names));closeSheet();render()}
+      catch(err){setErr(errMsg(err))}
+    }});
+}
 const S={gear:new Map(),events:new Map(),repairs:new Map(),templates:new Map(),tab:"events",detail:null,repTab:"open",gq:"",sel:new Set(),canWrite:true,dbOk:null,me:null,meAvatar:null,loaded:{g:0,e:0,r:0},scroll:{}};
 let db=null,user=null,sample=null,imagesOk=false,assets=null;
 
@@ -368,8 +404,11 @@ function guessCat(n){
   if(/無線|手握|腰包|pack/.test(s))return"無線";
   if(/耳返|iem/.test(s))return"耳返";
   if(/喇叭|sub|超低|監聽|wedge|\d{2}吋/.test(s))return"喇叭";
-  if(/控台|混音|stage ?box|console/.test(s))return"混音台";
+  if(/stage ?box|\brio\s*\d|\bdl\s*\d|\bavantis.*gx\b|^io\b|介面箱|音訊介面/.test(s))return"IO";
+  if(/網路交換|network switch|\bswitch\b|\bwi[ -]?fi\b|路由器|router/.test(s))return"Network";
+  if(/控台|混音|console/.test(s))return"混音台";
   if(/擴大|amp/.test(s))return"擴大機";
+  if(/有線.*麥克風|\bwired mic|\b(?:sm|beta)\s*(?:57|58)\b/.test(s))return"有線麥克風";
   if(/麥克風|mic|鼓組/.test(s))return"麥克風";
   if(/線|xlr|cable|多芯|槽|snake/.test(s))return /槽/.test(s)?"雜項":"線材";
   return"其他";
@@ -704,6 +743,7 @@ function detailMenu(){
   list.push({icon:IC.wrench,label:"回報損壞",fn:()=>openRepairForm({eventId:id})});
   if(p==="show")list.push({icon:IC.undo,label:"退回抓貨階段",fn:()=>setPhase(id,"pick")});
   if(p==="done")list.push({icon:IC.undo,label:"重新開啟（回到演出中）",sub:"已建立的報修和轉借不會被復原",fn:()=>setPhase(id,"show")});
+  if(S.canWrite&&S.dbOk!==false)list.push({label:"刪除活動",danger:true,fn:()=>openEventDelete(id)});
   openActions(list);
 }
 async function setPhase(id,p){if(await W(()=>evRef(id).update({phase:p,...stamp()})))toast(p==="pick"?"已退回抓貨":p==="show"?"已重新開啟":"")}
@@ -771,39 +811,37 @@ function viewRepairs(){
   }else h+=done.length?`<div class="list">${done.map(repRow).join("")}</div>`:`<div class="empty">還沒有修好的紀錄。</div>`;
   return h;
 }
-const CABLE_G=[["SPK 喇叭線",/^spk|喇叭線|speakon/i],["XLR 多芯",/多芯|多蕊/],["Phone／TRS",/phone|trs|6\.3/i],["XLR",/xlr|卡儂/i],["Multi Cable",/multi|snake/i],["網路線",/網路|cat\s?\d|ethercon|rj45/i],["電源",/電源|powercon|p to|排插|延長/i]];
-function cableGroups(ids){const m=new Map();for(const id of ids){const n=S.gear.get(id).name,gr=(CABLE_G.find(([,r])=>r.test(n))||["其他線材"])[0];if(!m.has(gr))m.set(gr,[]);m.get(gr).push(id)}
-  const ord=[...CABLE_G.map(x=>x[0]),"其他線材"];return [...m].sort((a,b)=>ord.indexOf(a[0])-ord.indexOf(b[0])).map(([g,l])=>[g,l.sort((a,b)=>gName(a).localeCompare(gName(b),"zh-Hant",{numeric:true}))])}
 function viewGear(){
-  let h=lt("庫存","今天在倉庫可用的數量")+banner();
-  if(S.gear.size){const nc=[...S.gear.values()].filter(g=>!isNeed(g)&&(g.category||"其他")==="線材").length,nh=[...S.gear.values()].filter(g=>!isNeed(g)).length-nc;
-    h+=`<div class="seg" role="group" aria-label="設備或線材">${[["hw","設備",nh],["cable","線材",nc]].map(([k,l,n])=>`<button type="button" data-gtab="${k}" aria-pressed="${gTab===k}">${l}<span class="cnt">${n}</span></button>`).join("")}</div>`}
-  h+=`<label class="search">${IC.search}<input id="gq" type="search" placeholder="搜尋器材" value="${esc(S.gq)}" autocomplete="off" aria-label="搜尋器材"></label>`;
-  if(!S.gear.size)return h+`<div class="empty">還沒有器材。<br>匯入活動清單時會自動建立，也可以按 ＋ 手動新增。<br>有備份檔的話，用下面的「從備份還原」。</div>`+backupSec();
-  const q=norm(S.gq),ids=[...S.gear.keys()].filter(id=>!isNeed(S.gear.get(id))&&inGTab(S.gear.get(id))&&(!q||norm(S.gear.get(id).name).includes(q)||norm(S.gear.get(id).category).includes(q))),t=todayStr();
-  const missing=[...S.gear.values()].filter(g=>!isNeed(g)&&inGTab(g)&&!hasQty(g)).length;
-  const needs=[...S.gear].filter(([,g])=>isNeed(g)&&gTab==="hw"&&(!q||norm(g.name).includes(q))).sort((a,b)=>a[1].name.localeCompare(b[1].name,"zh-Hant"));
-  const needSec=needs.length?`<section class="sec"><div class="sech"><h2>客戶用語對應</h2></div><div class="list">${needs.map(([id,g])=>`<button type="button" class="row" data-need="${esc(id)}"><span class="rn">${esc(g.name)}<small>→ ${esc(mapNames(g.mapTo)||"還沒設定")}</small></span>${IC.chev}</button>`).join("")}</div><p class="hint" style="padding:0 4px">客戶清單寫這些名稱時，匯入會自動換成右邊的實際器材。</p></section>`:"";
-  if(missing)h+=`<p class="hint" style="padding:0 4px">有 ${missing} 項還沒填總數量，這些不會限制可借數量。點進去就能填。</p>`;
-  if(!ids.length&&!needs.length)return h+`<div class="empty">${q?`找不到「${esc(S.gq)}」。`:gTab==="cable"?"還沒有線材。按 ＋ 新增，分類選「線材」。":"還沒有設備。"}</div>`+tplSec()+backupSec();
-  h+=needSec;
-  for(const[cat,list]of gTab==="cable"?cableGroups(ids):groupByCat(ids)){
-    h+=`<section class="sec"><div class="sech"><h2>${esc(cat)}</h2></div><div class="list">${list.map(id=>{
-      const g=S.gear.get(id),u=esc(g.unit||"");
-      if(!hasQty(g))return`<button type="button" class="row" data-gear="${esc(id)}"><span class="rn">${esc(g.name)}<small>還沒填總數量</small></span><span class="stock"><b style="color:var(--muted)">—</b></span>${IC.chev}</button>`;
-      const out=outToday(id),rep=inRepair(id),av=availFor(id,t,t,null);
-      const sub=[out?`外出 ${out}`:"",rep?`維修 ${rep}`:"",g.note||""].filter(Boolean).join(" · ")||"全部在倉庫";
-      return`<button type="button" class="row" data-gear="${esc(id)}"><span class="rn">${esc(g.name)}<small>${esc(sub)}</small></span><span class="stock"><b class="${av===0?"low":""}">${av}</b><small>可用 / 共 ${g.qty}${u}</small></span>${IC.chev}</button>`;
-    }).join("")}</div></section>`;
+  const q=norm(S.gq),today=todayStr();
+  const gear=[...S.gear].filter(([,g])=>!isNeed(g));
+  let h=lt("庫存",gearCategory||"選擇器材分類")+banner();
+  if(!gearCategory){
+    h+=`<div class="gear-categories" role="group" aria-label="器材分類">${CATS.map(cat=>{
+      const count=gear.filter(([,g])=>inventoryCategory(g)===cat).length;
+      return `<button type="button" class="btn" data-gcat="${esc(cat)}">${esc(cat)} <small>${count} 項</small></button>`;
+    }).join("")}</div><div class="quick"><button type="button" data-company-names>設定公司名稱</button></div>`;
+    return h+tplSec()+backupSec();
   }
-  return h+tplSec()+backupSec();
+  h+=`<div class="quick"><button type="button" data-gear-back>‹ 所有分類</button></div>
+    <label class="search">${IC.search}<input id="gq" type="search" placeholder="搜尋此分類" value="${esc(S.gq)}" autocomplete="off" aria-label="搜尋此分類"></label>`;
+  const rows=gear.filter(([,g])=>inventoryCategory(g)===gearCategory&&(!q||norm(g.name).includes(q)))
+    .sort((a,b)=>a[1].name.localeCompare(b[1].name,"zh-Hant",{numeric:true}));
+  if(!rows.length)return h+`<div class="empty">${q?"找不到符合的器材。":"這個分類還沒有器材。按 ＋ 新增。"}</div>`;
+  return h+`<div class="list">${rows.map(([id,g])=>{
+    const available=hasQty(g)?availFor(id,today,today,null):null;
+    const sub=[companyDetail(g),outToday(id)?`外出 ${outToday(id)}`:"",inRepair(id)?`維修 ${inRepair(id)}`:"",g.note||""].filter(Boolean).join(" · ");
+    return `<button type="button" class="row" data-gear="${esc(id)}"><span class="rn">${esc(g.name)}<small>${esc(sub)}</small></span><span class="stock"><b class="${available===0?"low":""}">${available??"—"}</b><small>${hasQty(g)?`可用 / 共 ${g.qty}${esc(g.unit||"")}`:"未填總數"}</small></span>${IC.chev}</button>`;
+  }).join("")}</div>`;
 }
 
 /* ---------- view events ---------- */
 $("view").addEventListener("click",async e=>{
   const t=e.target;
   const ev=t.closest("[data-ev]");if(ev){openDetail(ev.dataset.ev);return}
-  const gt=t.closest("[data-gtab]");if(gt){gTab=gt.dataset.gtab;try{localStorage.setItem("gTab",gTab)}catch(_){}render();return}
+  const gc=t.closest("[data-gcat]");
+  if(gc){gearCategory=gc.dataset.gcat;S.gq="";render();window.scrollTo(0,0);return}
+  if(t.closest("[data-gear-back]")){gearCategory="";S.gq="";render();return}
+  if(t.closest("[data-company-names]")){openCompanyNames();return}
   const et=t.closest("[data-evtab]");if(et){evTab=et.dataset.evtab;try{localStorage.setItem("evTab",evTab)}catch(_){}render();return}
   const rt=t.closest("[data-reptab]");if(rt){S.repTab=rt.dataset.reptab;render();return}
   const st=t.closest("[data-step]");if(st){const g=st.dataset.gid,d=S.detail.draft,e2=S.events.get(S.detail.id),[s,en]=rangeOf(e2),av=availFor(g,s,en,S.detail.id);d[g]=Math.min(av,Math.max(0,(+d[g]||0)+(+st.dataset.step)));render();return}
@@ -815,7 +853,6 @@ $("view").addEventListener("click",async e=>{
   const tv=t.closest("[data-tplv]");if(tv){viewTpl(tv.dataset.tplv);return}
   const gr=t.closest("[data-gear]");if(gr){openGearForm(gr.dataset.gear);return}
   const it=t.closest("[data-item]");if(it){if(S.canWrite&&S.dbOk!==false)openMap({eid:S.detail.id,gid:it.dataset.item});return}
-  const nd=t.closest("[data-need]");if(nd){openMap({gid:nd.dataset.need});return}
   const ac=t.closest("[data-act]");if(!ac)return;
   const id=S.detail?.id,act=ac.dataset.act;
   if(act==="line-update")openLineUpdate(id);
@@ -850,7 +887,12 @@ $("view").addEventListener("change",async e=>{
   const c=e.target.closest("input[data-sel]");if(c){c.checked?S.sel.add(c.dataset.sel):S.sel.delete(c.dataset.sel);c.closest(".prow").classList.toggle("sel",c.checked);updateBar();updateFab();return}
   const q=e.target.closest("input[data-qty]");if(q){const g=q.dataset.qty,e2=S.events.get(S.detail.id),[s,en]=rangeOf(e2),av=availFor(g,s,en,S.detail.id),v=Math.max(0,Math.floor(+q.value||0));if(v>av)toast(`${gName(g)} 最多只能排 ${av}`);S.detail.draft[g]=Math.min(av,v);render()}
 });
-$("view").addEventListener("input",e=>{if(e.target.id==="gq"){S.gq=e.target.value;render()}});
+$("view").addEventListener("input",e=>{
+  if(e.target.id!=="gq"||e.isComposing)return;
+  S.gq=e.target.value;
+  render();
+  $("gq")?.focus();
+});
 $("view").addEventListener("keydown",e=>{if(e.target.id==="addName"&&e.key==="Enter"){e.preventDefault();document.querySelector('[data-act="additem"]')?.click()}});
 
 /* ---------- sheets ---------- */
@@ -963,6 +1005,18 @@ LINE 原文：${JSON.stringify(message)}`;
   };
 }
 
+function openEventDelete(id){
+  const e=S.events.get(id);
+  if(!e)return;
+  mountSheet("刪除活動",`<p>確定刪除「${esc(e.name)}」及這場活動的器材清單？</p><p class="err" id="sErr" hidden></p>`,{
+    save:"確定刪除",onSave:async()=>{
+      if(!S.canWrite||S.dbOk===false)return;
+      try{await evRef(id).delete();closeSheet();S.detail=null;toast("已刪除活動");render()}
+      catch(err){setErr(errMsg(err))}
+    }
+  });
+}
+
 /* event form */
 function openEventForm(id){
   const e=id?S.events.get(id):null;
@@ -984,7 +1038,7 @@ function openEventForm(id){
       }catch(err){setErr(errMsg(err))}
     }});
   $("fType").onclick=ev=>{const c=ev.target.closest("[data-etype]");if(!c)return;const on=c.getAttribute("aria-pressed")!=="true";$("fType").querySelectorAll(".chip").forEach(x=>x.setAttribute("aria-pressed","false"));c.setAttribute("aria-pressed",String(on))};
-  const del=$("fDel");if(del)del.onclick=async()=>{if(!arm(del,"再按一次確定刪除"))return;try{await evRef(id).delete();closeSheet();S.detail=null;toast("已刪除活動");render()}catch(err){setErr(errMsg(err))}};
+  const del=$("fDel");if(del)del.onclick=()=>openEventDelete(id);
 }
 
 /* pending form */
@@ -1124,23 +1178,56 @@ function openRepair(id){
 function openGearForm(id){
   const g=id?S.gear.get(id):null;
   const used=id?sortedEvents().filter(([,e])=>phase(e)!=="done"&&+(e.items||{})[id]>0).length:0;
+  const counts=gearCounts(g),labels=companyLabels();
   mountSheet(id?"編輯器材":"新增器材",`
+    ${id&&S.canWrite&&S.dbOk!==false?`<button type="button" class="danger" id="gDel">刪除這項器材</button>${used?`<p class="hint">目前有 ${used} 場未歸還的活動使用此器材。</p>`:""}`:""}
     <div class="field"><label for="gName">器材名稱</label><input id="gName" value="${esc(g?.name||"")}" placeholder="例如：12 吋喇叭" autocomplete="off"></div>
-    <div class="row2"><div class="field"><label for="gQty">公司總數量</label><input id="gQty" inputmode="numeric" value="${hasQty(g)?g.qty:""}" placeholder="不確定先留空"></div>
+    <div class="row2">${companySlots.map((key,i)=>`<div class="field"><label for="gQty-${key}">${esc(labels[i])}數量</label><input id="gQty-${key}" inputmode="numeric" value="${Number.isSafeInteger(counts[key])?counts[key]:""}" placeholder="留空"></div>`).join("")}</div>
+    <p class="hint">合計 <span id="gTotal">${hasQty(g)?g.qty:"—"}</span></p>
+    <div class="row2">
     <div class="field"><label for="gUnit">單位</label><input id="gUnit" value="${esc(g?.unit||"")}" placeholder="支、顆、台…" autocomplete="off"></div></div>
-    <div class="field"><label for="gCat">分類</label><select id="gCat">${CATS.map(c=>`<option ${c===(g?.category||(gTab==="cable"&&!g?"線材":"其他"))?"selected":""}>${c}</option>`).join("")}</select></div>
+    <div class="field"><label for="gCat">分類</label><select id="gCat">${CATS.map(c=>`<option ${c===(g?inventoryCategory(g):(gearCategory||"其他"))?"selected":""}>${c}</option>`).join("")}</select></div>
     <div class="field"><label for="gNote">備註</label><input id="gNote" value="${esc(g?.note||"")}" placeholder="例如：放在 3 號櫃" autocomplete="off"></div>
     <div class="field"><label for="gAlias">其他叫法（用逗號分開）</label><input id="gAlias" value="${esc((g?.aliases||[]).join("，"))}" placeholder="例如：別名一，別名二" autocomplete="off"><p class="hint">匯入清單時看到這些寫法，會自動對到這個器材。</p></div>
     <p class="hint">填了總數量，排活動時就不能超過倉庫剩下的數量；留空就不限制。</p>
     <p class="err" id="sErr" hidden></p>
-    ${id?`<button type="button" class="danger" id="gDel">刪除這項器材</button>${used?`<p class="hint">有 ${used} 場還沒歸還的活動用到它，刪除後那些清單會顯示「已刪除的設備」。</p>`:""}`:""}`,{onSave:async()=>{
+    `,{onSave:async()=>{
       const name=$("gName").value.trim();if(!name)return setErr("請填器材名稱。");
       const dup=matchGear(name);if(dup&&dup!==id)return setErr("已經有這個名稱了。");
-      const raw=$("gQty").value.trim();let qty=null;if(raw){qty=Math.floor(+raw);if(!(qty>=0))return setErr("總數量要填 0 以上的整數，不確定可以留空。")}
-      const b={name,qty,category:$("gCat").value,unit:$("gUnit").value.trim(),note:$("gNote").value.trim(),aliases:$("gAlias").value.split(/[,，、]/).map(s=>s.trim()).filter(Boolean),...stamp()};
+      const companyQty=readCompanyCounts();
+      if(!companyQty)return setErr("各公司數量請填 0 以上的整數，未知可留空。");
+      const qty=totalCompanyCounts(companyQty);
+      if(qty!==null&&!Number.isSafeInteger(qty))return setErr("合計數量過大。");
+      const b={...g,name,qty,companyQty,category:$("gCat").value,unit:$("gUnit").value.trim(),note:$("gNote").value.trim(),aliases:$("gAlias").value.split(/[,，、]/).map(s=>s.trim()).filter(Boolean),...stamp()};
       try{await (id?db.collection("gear").doc(id):db.collection("gear").doc()).set(b);closeSheet();toast(id?"已更新器材":"已新增器材")}catch(err){setErr(errMsg(err))}
     }});
-  const del=$("gDel");if(del)del.onclick=async()=>{if(!arm(del,"再按一次確定刪除"))return;try{await db.collection("gear").doc(id).delete();closeSheet();toast("已刪除器材")}catch(err){setErr(errMsg(err))}};
+  function readCompanyCounts(){
+    const counts={};
+    for(const key of companySlots){
+      const raw=$("gQty-"+key).value.trim();
+      if(raw&&(!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw))))return null;
+      counts[key]=raw?Number(raw):null;
+    }
+    return counts;
+  }
+  function totalCompanyCounts(counts){
+    const values=Object.values(counts).filter(Number.isSafeInteger);
+    return values.length?values.reduce((sum,n)=>sum+n,0):null;
+  }
+  for(const key of companySlots)$("gQty-"+key).oninput=()=>{
+    const counts=readCompanyCounts();
+    $("gTotal").textContent=counts?(totalCompanyCounts(counts)??"—"):"—";
+  };
+  const del=$("gDel");
+  if(del)del.onclick=()=>{
+    mountSheet("刪除器材",`<p>確定刪除「${esc(g.name)}」？</p><p class="hint">使用過此器材的活動會顯示「已刪除的設備」。</p><p class="err" id="sErr" hidden></p>`,{
+      save:"確定刪除",onSave:async()=>{
+        if(!S.canWrite||S.dbOk===false)return;
+        try{await db.collection("gear").doc(id).delete();closeSheet();toast("已刪除器材")}
+        catch(err){setErr(errMsg(err))}
+      }
+    });
+  };
 }
 
 /* ---------- 匯入：文字 / 截圖 ---------- */
