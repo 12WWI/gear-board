@@ -582,6 +582,7 @@ function viewDetail(){
   if(overdue(e))h+=`<div class="alert">已經過了撤場日 ${md(e.end)}，器材還沒歸還，其他活動排不到這些數量。</div>`;
   if(e.lineTimes?.loadIn||e.lineTimes?.meet)h+=`<p class="hint">${e.lineTimes.loadIn?`進場 ${esc(e.lineTimes.loadIn)} `:""}${e.lineTimes.meet?`集合 ${esc(e.lineTimes.meet)}`:""}</p>`;
   const can=S.canWrite&&S.dbOk!==false;
+  if(LINE_DEMO&&can&&!d.edit)h+=`<div class="quick"><button type="button" data-act="demo-import">測試文字匯入</button></div>`;
   if(can&&!d.edit&&p!=="done")h+=`<div class="quick"><button type="button" data-act="line-update">貼上 LINE 更新</button></div>`;
   if(reps.length)h+=`<button type="button" class="alert" data-act="gorep">這場有 ${reps.length} 筆器材報修，點這裡查看</button>`;
   if(p==="pick"){
@@ -818,6 +819,16 @@ $("view").addEventListener("click",async e=>{
   const ac=t.closest("[data-act]");if(!ac)return;
   const id=S.detail?.id,act=ac.dataset.act;
   if(act==="line-update")openLineUpdate(id);
+  if(act==="demo-import"&&LINE_DEMO){
+    openImport({mode:"new",text:[
+      "測試記者會","測試會場","（示範路 7 號）",
+      "進場時間 12/7 13:30，安檢後 14:00 施作，彩排到 19:00",
+      "撤場時間 12/8 15:30–17:00","需求～",
+      "音柱主喇叭1對","舞台監聽1對","外區喇叭4支（都分開喔）","麥克風6支",
+      "(star)喇叭線務必多備"
+    ].join("\n")});
+    takeResult(parseText(imp.text));
+  }
   if(act==="import")openImport({mode:"add",eid:id});
   if(act==="tpl")applyTpl(id);
   if(act==="addpend")openPendForm(id);
@@ -1134,8 +1145,8 @@ function openGearForm(id){
 
 /* ---------- 匯入：文字 / 截圖 ---------- */
 let imp={};
-function openImport({mode,eid,title,rows}){
-  imp={mode,eid,text:"",file:null,fileUrl:"",busy:false,ctl:null,rows:null,meta:{title:"",venue:"",start:todayStr(),end:todayStr(),note:""},err:""};
+function openImport({mode,eid,title,rows,text=""}){
+  imp={mode,eid,text,file:null,fileUrl:"",busy:false,ctl:null,rows:null,meta:{title:"",venue:"",start:todayStr(),end:todayStr(),note:""},err:""};
   const e=eid?S.events.get(eid):null;
   mountSheet(title||(mode==="add"?"匯入到「"+(e?.name||"")+"」":"從清單建立活動"),"",{save:mode==="add"?"加入":"建立",onSave:applyImport});
   if(rows)takeResult({items:rows});else renderImport();
@@ -1179,7 +1190,7 @@ function renderImport(){
     <p class="err" id="sErr" hidden></p>`;
 }
 function itag(r){const gid=matchGear(r.name);if(!gid)return`<span class="tag new">新器材</span>`;const g=S.gear.get(gid);if(isNeed(g)&&mapNames(g.mapTo))return`<span class="tag old map">自動換成 → ${esc(Object.entries(expandNeed(gid,r.qty)||{}).map(([k,q])=>gName(k)+" ×"+q).join("、"))}</span>`;const av=impAvail(gid);if(av!==Infinity&&r.qty>av)return`<span class="tag low">剩 ${av}</span>`;return`<span class="tag old">已有</span>`}
-function irow(r,i){return`<div class="irow"><input class="iname" data-iname="${i}" value="${esc(r.name)}" list="gearNames" aria-label="器材名稱"><span data-itag="${i}">${itag(r)}</span>${stepperHtml("iq"+i,r.qty)}<button type="button" class="xbtn" data-idel="${i}" aria-label="刪除這行">×</button>${r.note?`<span class="inote">${esc(r.note)}</span>`:""}</div>`}
+function irow(r,i){return`<div class="irow"><input class="iname" data-iname="${i}" value="${esc(r.name)}" list="gearNames" aria-label="器材名稱"><span data-itag="${i}">${itag(r)}</span>${stepperHtml("iq"+i,r.qty)}${r.unit?`<small>${esc(r.unit)}</small>`:""}<button type="button" class="xbtn" data-idel="${i}" aria-label="刪除這行">×</button>${r.note?`<span class="inote">${esc(r.note)}</span>`:""}</div>`}
 document.addEventListener("click",e=>{
   const b=e.target.closest("[data-imp],[data-idel]");if(!b||!$("sBody")||rs)return;
   if(b.dataset.idel!=null){imp.rows.splice(+b.dataset.idel,1);renderImport();return}
