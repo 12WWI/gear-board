@@ -1184,7 +1184,7 @@ document.addEventListener("click",e=>{
   const b=e.target.closest("[data-imp],[data-idel]");if(!b||!$("sBody")||rs)return;
   if(b.dataset.idel!=null){imp.rows.splice(+b.dataset.idel,1);renderImport();return}
   const a=b.dataset.imp;
-  if(a==="local"){const r=parseText(imp.text);if(!r.items.length){imp.err="找不到「名稱*數量」這類格式的器材，試試 AI 整理，或手動調整文字。";renderImport();return}takeResult(r)}
+  if(a==="local"){const r=parseText(imp.text);if(!r.items.length){imp.err="找不到「名稱*數量」或「名稱＋數量＋單位」這類格式的器材，試試 AI 整理，或手動調整文字。";renderImport();return}takeResult(r)}
   if(a==="hand"){imp.handoff=true;imp.err="";renderImport()}
   if(a==="unhand"){imp.handoff=false;imp.err="";renderImport()}
   if(a==="copy")copyText(aiPrompt(),$("iPrompt"));
@@ -1209,23 +1209,49 @@ function takeResult(r){
   renderImport();
 }
 function parseText(t){
-  const items=[],notes=[];let title="",ctx="";const seen=new Map();
+  const lines=t.split(/\r?\n/).map(raw=>raw.trim().replace(/\\+$/,"").trim().replace(/^[\s•·●○▪\-–—☐□✓✔]+/,""));
+  const heading=/^(?:器材\s*)?(?:需求|清單)[\s:：~～]*$/;
+  const structured=lines.some(line=>heading.test(line));
+  const items=[],notes=[],venueParts=[];
+  let title="",ctx="",inItems=!structured,start="",end="";
+  const seen=new Map();
+  function scheduleDate(line){
+    const match=line.match(/(?:^|[^\d])(?:(\d{4})[/.-])?(\d{1,2})[/.-](\d{1,2})(?!\d)/);
+    if(!match)return "";
+    const year=+(match[1]||todayStr().slice(0,4)),month=+match[2],day=+match[3];
+    const date=new Date(Date.UTC(year,month-1,day));
+    return date.getUTCFullYear()===year&&date.getUTCMonth()===month-1&&date.getUTCDate()===day?date.toISOString().slice(0,10):"";
+  }
   const push=(name,qty,unit,note)=>{name=name.replace(/[：:]+$/,"").trim();if(!name)return;if(ctx)note=ctx+(note?"・"+note:"");const k=norm(name);if(seen.has(k)){const it=seen.get(k);it.qty+=qty;if(note&&!it.note.includes(note))it.note=[it.note,note].filter(Boolean).join("；");return}const it={name,qty,unit:UNITS.includes(unit)?unit:"",note:note||""};seen.set(k,it);items.push(it)};
-  t.split(/\r?\n/).forEach(raw=>{
-    const s=raw.replace(/^[\s•·●○▪\-–—☐□✓✔]+/,"").trim();
+  lines.forEach(s=>{
     if(!s){ctx="";return}
+    if(heading.test(s)){inItems=true;ctx="";return}
+    if(/^(?:進場|撤場|裝台|拆台)\s*(?:時間)?/.test(s)){
+      const date=scheduleDate(s);
+      if(date){if(/^(撤場|拆台)/.test(s))end=date;else start=date}
+      notes.push(s);return;
+    }
+    if(!inItems){
+      if(!title)title=s;
+      else venueParts.push(s);
+      return;
+    }
+    if(/^(?:(?:\(star\)|⭐|★|備註[:：]?|注意[:：?？]?)\s*)|(?:務必|記得).*(?:多備|準備|攜帶)/i.test(s)){
+      notes.push(s.replace(/^\(star\)\s*/i,""));return;
+    }
     let note="",core=s,m;
     const pm=s.match(/[（(]([^()（）]*)[)）]\s*$/);if(pm){note=pm[1].trim();core=s.slice(0,pm.index).trim()}
     if(/[:：]$/.test(core)&&core.length<=8){ctx=core.replace(/[:：]$/,"");return}
     /* 無線(4手握，4腰包) → 「無線 手握」4、「無線 腰包」4（括號裡至少兩段「數量＋名稱」才拆） */
     if(note&&core&&!/\d/.test(core)){const parts=note.split(/[，,、\/]/).map(x=>x.trim()).filter(Boolean),pm2=parts.map(x=>x.match(/^(\d+)\s*([^\d\s].{0,8})$/));if(parts.length>=2&&pm2.every(Boolean)){pm2.forEach(m=>push(core+" "+m[2],+m[1],"",""));return}}
     if((m=core.match(/^(.+?)\s*[*＊×✕xX]\s*(\d+)\s*([^\d\s]{0,2})$/))){push(m[1],+m[2],m[3],note);return}
+    if((m=core.match(/^(.+?)\s*(\d+)\s*([^\d\s])$/))&&UNITS.includes(m[3])&&+m[2]>0){push(m[1],+m[2],m[3],note);return}
     if((m=core.match(/^(\d+)\s*([^\d\s][^\s]{0,11})$/))){if(ctx){notes.push(`${ctx}：${m[2]} ×${m[1]}`);return}push(m[2],+m[1],"",note);return}
     if(!title&&!items.length&&!/\d/.test(core)&&core.length<=10){title=core;if(note)notes.push(note);return}
     if(/明天|今天|後天|出門|出發|集合|抓貨|進場|撤場|到場|裝台/.test(core)||(/\s/.test(core)&&/[一-鿿]/.test(core)&&core.length>6)){notes.push(s);return}
     push(core,1,"",note);
   });
-  return{title,items,note:notes.join("\n")};
+  return{title,venue:venueParts.join(" "),start,end,items,note:notes.join("\n")};
 }
 /* 交給 AI：產生提示詞給使用者貼到自己的 Claude / ChatGPT，再把回覆貼回來（不花錢、不用 API 金鑰） */
 function aiPrompt(){
@@ -1239,11 +1265,11 @@ ${names.length?names.join("、"):"（目前沒有）"}
 
 規則：
 - 每一種器材一筆：{"name":字串,"qty":整數,"unit":"支/顆/台/箱/片/套/組 之類，不確定就空字串","category":上面的分類之一,"note":"這項的補充說明，沒有就空字串"}
-- 數量常寫成「名稱*數量」「名稱x數量」「數量名稱」；沒寫數量就是 1。
+- 數量常寫成「名稱*數量」「名稱x數量」「數量名稱」「名稱＋數量＋單位」；「1對」保留數量 1、單位「對」。只有確認是器材，且沒寫數量時才預設為 1。
 - 括號裡如果是在拆數量，例如「無線(4手握，4腰包)」，要拆成兩筆：「無線 手握」4 和「無線 腰包」4。
 - 括號裡如果只是說明（例如「(6路)」「(備用)」），寫進該筆的 note。
 - 說明用途的行（例如「收音：2把吉他」）不是器材，寫進相關器材的 note 或 eventNote。
-- 跟器材無關的訊息（出發時間、集合、聊天、地點連結）寫進 eventNote，不要變成器材。
+- 「需求」是段落標題。公司名稱、地址填 venue；進撤場、安檢、彩排時間與提醒（如「喇叭線務必多備」）寫進 eventNote。器材後的「都分開」寫入該項 note。
 - 客戶寫的是需求（例如「人聲麥克風」「監聽喇叭」），就照客戶原本的寫法當 name，不要自己換成型號。
 - 盡量找出活動名稱 title、場館 venue、日期 start/end（YYYY-MM-DD，找不到就空字串）。日期如果是民國年要換成西元，例如 115/11/27 = 2026-11-27。
 只回 JSON，不要加任何說明文字，格式：{"title":"","venue":"","start":"","end":"","eventNote":"","items":[]}
